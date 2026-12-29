@@ -1,11 +1,13 @@
-from fastapi import FastAPI, Request, Form, Depends, HTTPException
-from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse, JSONResponse
+from fastapi import FastAPI, Request, Form, Depends, HTTPException, UploadFile, File
+from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
-from datetime import datetime, date
+from datetime import datetime, date, time
 import re
 import logging
+import io
+import csv
 from pathlib import Path
 
 from sqlmodel import Session, select
@@ -20,7 +22,19 @@ from .seed import (
     email_notifications_enabled,
     set_email_notifications_enabled,
 )
-from .models import MeetingRequest, MessengerRequest, MeetingAttendee, PropertyIncident, Staff
+from .models import (
+    MeetingRequest,
+    MessengerRequest,
+    MeetingAttendee,
+    PropertyIncident,
+    Staff,
+    IncidentReport,
+    MaintenanceReport,
+    BlackoutDate,
+    PostAssignment,
+    SLASetting,
+    AuditLog,
+)
 from .utils import (
     next_meeting_booking_id,
     next_messenger_request_id,
@@ -79,6 +93,16 @@ def logo():
         return FileResponse(LOGO_PATH)
     raise HTTPException(status_code=404, detail="Logo not found")
 
+
+@app.get("/uploads/{filename}")
+def uploaded_photo(filename: str, request: Request):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    path = (Path("uploads") / filename).resolve()
+    if Path("uploads").resolve() not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return FileResponse(path)
+
 @app.on_event("startup")
 def startup():
     init_db()
@@ -105,6 +129,25 @@ def dedupe_keep_order(values: list[str]) -> list[str]:
         seen.add(key)
         cleaned.append(v)
     return cleaned
+
+
+def add_audit(session: Session, event_type: str, record_type: str, record_id: str,
+              details: str = "", actor: str = "") -> None:
+    session.add(AuditLog(
+        event_type=event_type,
+        record_type=record_type,
+        record_id=record_id,
+        details=details,
+        actor=actor or "Open submission",
+    ))
+
+
+def next_sequential_id(session: Session, model, id_field: str, prefix: str,
+                       width: int = 0) -> str:
+    last = session.exec(select(model).order_by(model.id.desc())).first()
+    n = 1 if not last else last.id + 1
+    number = str(n).zfill(width) if width else str(n)
+    return f"{prefix}{number}"
 
 
 def attendees_from_legacy(m: MeetingRequest) -> list[str]:
@@ -233,6 +276,7 @@ def meeting_create(
     request: Request,
     request_date: date = Form(...),
     requested_by: str = Form(...),
+    verification_email: str = Form(...),
     start_date: date = Form(...),
     end_date: date = Form(...),
     start_time: str = Form(...),
@@ -241,10 +285,14 @@ def meeting_create(
     purpose: str = Form(""),
     meeting_type: str = Form(""),
     confidential: str = Form("Open"),
+    equipment_checklist: str | list[str] = Form(default=[]),
     attendees: str | list[str] = Form(default=[]),
     other_attendees: str = Form(""),
     session: Session = Depends(get_session),
 ):
+    verification_email = verification_email.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", verification_email):
+        raise HTTPException(status_code=400, detail="A valid DGC email verification address is required.")
     if not staff_can_submit_requests(session, requested_by):
         return templates.TemplateResponse("error.html", {"request": request, "admin": is_admin(request),
             "title":"Invalid Requestor",
@@ -258,11 +306,38 @@ def meeting_create(
         return templates.TemplateResponse("error.html", {"request": request, "admin": is_admin(request),
             "title":"Invalid Booking Time",
             "message":"The booking end date and time must be after its start date and time."}, status_code=400)
-    conflict = check_meeting_conflict(session, start_dt, end_dt, location, gap_minutes=15)
+    equipment_checklist = (
+        "; ".join(equipment_checklist)
+        if isinstance(equipment_checklist, list)
+        else equipment_checklist
+    )
+    conflict = check_meeting_conflict(
+        session,
+        start_dt,
+        end_dt,
+        location,
+        gap_minutes=20,
+        equipment=equipment_checklist,
+    )
     if conflict:
         return templates.TemplateResponse("error.html", {"request": request, "admin": is_admin(request),
             "title":"Meeting Conflict",
-            "message": f"Conflict with existing booking {conflict.booking_id} at {conflict.location}. 15-minute gap required."})
+            "message": f"Conflict with existing booking {conflict.booking_id} at {conflict.location}. 20-minute gap required."})
+    blackouts = session.exec(
+        select(BlackoutDate).where(BlackoutDate.start_date <= end_date).where(BlackoutDate.end_date >= start_date)
+    ).all()
+    for blackout in blackouts:
+        room_blocked = blackout.service_affected == "All Services / Compound-Wide" or (
+            blackout.service_affected == "Specific Meeting Room(s)"
+            and location in (blackout.public_message or "")
+        )
+        if room_blocked:
+            return templates.TemplateResponse("error.html", {
+                "request": request,
+                "admin": is_admin(request),
+                "title": "Blackout Date Conflict",
+                "message": blackout.public_message,
+            }, status_code=409)
 
     normalized = normalize_form_attendees(attendees, other_attendees)
     if not normalized:
@@ -282,6 +357,7 @@ def meeting_create(
         requester_mobile=auto.get("mobile",""),
         requester_cug=auto.get("cug",""),
         requester_office=auto.get("office",""),
+        verification_email=verification_email,
         start_date=start_date, end_date=end_date,
         start_time=st, end_time=et,
         location=location,
@@ -290,6 +366,7 @@ def meeting_create(
         confidential=confidential,
         expected_attendee=normalized[0],
         attendees_details="; ".join(normalized),
+        equipment_checklist="; ".join(equipment_checklist) if isinstance(equipment_checklist, list) else equipment_checklist,
         status="Pending",
     )
     session.add(m)
@@ -298,6 +375,9 @@ def meeting_create(
 
     for attendee in normalized:
         session.add(MeetingAttendee(meeting_id=m.id, attendee_name=attendee))
+    add_audit(session, "Submitted", "Meeting", m.booking_id,
+              f"{requested_by} requested {location} on {start_date} {start_time}-{end_time}",
+              requested_by)
     session.commit()
 
     req_email = staff_email(session, requested_by)
@@ -343,6 +423,7 @@ def messenger_create(
     request: Request,
     request_date: date = Form(...),
     requested_by: str = Form(...),
+    verification_email: str = Form(...),
     pickup_location: str = Form(""),
     delivery_type: str = Form(""),
     destination_name: str = Form(""),
@@ -354,6 +435,9 @@ def messenger_create(
     notes: str = Form(""),
     session: Session = Depends(get_session),
 ):
+    verification_email = verification_email.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", verification_email):
+        raise HTTPException(status_code=400, detail="A valid DGC email verification address is required.")
     if not staff_can_submit_requests(session, requested_by):
         return templates.TemplateResponse("error.html", {"request": request, "admin": is_admin(request),
             "title":"Invalid Requestor",
@@ -375,6 +459,7 @@ def messenger_create(
         branch=auto.get("branch",""),
         contact_extension=auto.get("ext",""),
         requester_office=auto.get("office",""),
+        verification_email=verification_email,
         pickup_location=pickup_location,
         delivery_type=delivery_type,
         destination_name=destination_name,
@@ -387,6 +472,8 @@ def messenger_create(
         status="Pending",
     )
     session.add(r)
+    add_audit(session, "Submitted", "Bearer", r.request_id,
+              f"{requested_by} requested pickup at {pickup_location}", requested_by)
     session.commit()
 
     req_email = staff_email(session, requested_by)
@@ -407,12 +494,218 @@ def messenger_create(
     )
     return RedirectResponse("/thanks", status_code=303)
 
+
+@app.get("/calendar", response_class=HTMLResponse)
+def public_calendar(request: Request, session: Session = Depends(get_session)):
+    meetings = session.exec(select(MeetingRequest).where(MeetingRequest.status != "Declined").order_by(MeetingRequest.start_date)).all()
+    messengers = session.exec(select(MessengerRequest).order_by(MessengerRequest.request_date.desc())).all()
+    blackouts = session.exec(select(BlackoutDate).order_by(BlackoutDate.start_date)).all()
+    events = []
+    for m in meetings:
+        restricted = m.confidential in {"Confidential", "Restricted"}
+        events.append({
+            "title": "Booked - Restricted" if restricted else f"{m.location} - {m.purpose or 'Meeting'}",
+            "start": datetime.combine(m.start_date, m.start_time).isoformat(),
+            "end": datetime.combine(m.end_date, m.end_time).isoformat(),
+            "className": "event-approved" if m.status == "Approved" else "event-pending",
+        })
+    for r in messengers:
+        if r.status in {"In Transit", "Delivered", "Completed", "Approved"}:
+            events.append({
+                "title": f"{r.request_id} - Bearer",
+                "start": (datetime.combine(r.request_date, r.required_by_time or time(9, 0))).isoformat(),
+                "end": (datetime.combine(r.request_date, r.required_by_time or time(9, 30))).isoformat(),
+                "className": "event-bearer",
+            })
+    for b in blackouts:
+        events.append({
+            "title": b.public_message or f"Unavailable - {b.reason_category}",
+            "start": datetime.combine(b.start_date, b.start_time or time(0, 0)).isoformat(),
+            "end": datetime.combine(b.end_date, b.end_time or time(23, 59)).isoformat(),
+            "className": "event-blackout",
+        })
+    return templates.TemplateResponse("calendar.html", {
+        "request": request,
+        "admin": can_view_requests(request),
+        "superadmin": is_superadmin(request),
+        "events": events,
+        "blackouts": blackouts,
+    })
+
+
+@app.get("/guardhouse", response_class=HTMLResponse)
+def guardhouse(request: Request, session: Session = Depends(get_session)):
+    today = date.today()
+    meetings = session.exec(
+        select(MeetingRequest)
+        .where(MeetingRequest.status == "Approved")
+        .where(MeetingRequest.start_date <= today)
+        .where(MeetingRequest.end_date >= today)
+        .order_by(MeetingRequest.start_time)
+    ).all()
+    external = [m for m in meetings if m.meeting_type == "External Visitor Meeting"]
+    bearers = session.exec(
+        select(MessengerRequest)
+        .where(MessengerRequest.request_date == today)
+        .where(MessengerRequest.status.in_(["Approved", "In Transit", "Delivered"]))
+        .order_by(MessengerRequest.submitted_ts)
+    ).all()
+    return templates.TemplateResponse("guardhouse.html", {
+        "request": request,
+        "admin": can_view_requests(request),
+        "superadmin": is_superadmin(request),
+        "external": external,
+        "bearers": bearers,
+        "today": today,
+    })
+
+
+@app.get("/incidents/report", response_class=HTMLResponse)
+def incident_report_form(request: Request, session: Session = Depends(get_session)):
+    l = lists(session)
+    return templates.TemplateResponse("incident_report_new.html", {
+        "request": request,
+        "admin": can_view_requests(request),
+        "superadmin": is_superadmin(request),
+        "staff": l["staff"],
+        "locations": l.get("meeting_locations", []),
+    })
+
+
+@app.post("/incidents/report")
+def incident_report_submit(
+    request: Request,
+    location: str = Form(...),
+    incident_type: str = Form(...),
+    incident_date: date = Form(...),
+    incident_time: str = Form(...),
+    reported_by: str = Form(...),
+    verification_email: str = Form(...),
+    witnessed_by: str = Form(""),
+    description: str = Form(...),
+    actions_taken: str = Form(""),
+    proposal: str = Form(""),
+    reported_to: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    verification_email = verification_email.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", verification_email):
+        raise HTTPException(status_code=400, detail="A valid DGC email verification address is required.")
+    incident_id = next_sequential_id(session, IncidentReport, "incident_id", "INC-DGC-", 0)
+    incident_time_value = datetime.strptime(incident_time, "%H:%M").time()
+    confidential = incident_type.casefold() in {"staff conduct", "insubordination", "refusal of duty"}
+    record = IncidentReport(
+        incident_id=incident_id,
+        location=location,
+        incident_type=incident_type,
+        incident_date=incident_date,
+        incident_time=incident_time_value,
+        reported_by=reported_by,
+        verification_email=verification_email,
+        witnessed_by=witnessed_by,
+        description=description,
+        actions_taken=actions_taken,
+        proposal=proposal,
+        reported_to=reported_to,
+        confidential=confidential,
+    )
+    session.add(record)
+    add_audit(session, "Submitted", "Incident", incident_id,
+              f"{reported_by} reported {incident_type} at {location}", reported_by)
+    session.commit()
+    return RedirectResponse(f"/thanks?id={incident_id}", status_code=303)
+
+
+@app.get("/maintenance/new", response_class=HTMLResponse)
+def maintenance_form(request: Request, session: Session = Depends(get_session)):
+    l = lists(session)
+    return templates.TemplateResponse("maintenance_new.html", {
+        "request": request,
+        "admin": can_view_requests(request),
+        "superadmin": is_superadmin(request),
+        "staff": l["staff"],
+        "locations": l.get("meeting_locations", []),
+    })
+
+
+@app.post("/maintenance/new")
+async def maintenance_submit(
+    request: Request,
+    room_code: str = Form(...),
+    category: str = Form(...),
+    priority: str = Form(...),
+    description: str = Form(...),
+    reported_by: str = Form(...),
+    verification_email: str = Form(...),
+    pm_tag: str = Form("0"),
+    photo: UploadFile = File(None),
+    session: Session = Depends(get_session),
+):
+    verification_email = verification_email.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", verification_email):
+        raise HTTPException(status_code=400, detail="A valid DGC email verification address is required.")
+    photo_name = ""
+    if photo and photo.filename:
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(photo.filename).name)
+        photo_name = safe_name
+        upload_dir = Path("uploads")
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        photo_name = f"{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{safe_name}"
+        with (upload_dir / photo_name).open("wb") as out:
+            out.write(await photo.read())
+    maintenance_id = next_sequential_id(session, MaintenanceReport, "maintenance_id", "MNT-DGC-", 0)
+    record = MaintenanceReport(
+        maintenance_id=maintenance_id,
+        room_code=room_code,
+        category=category,
+        priority=priority,
+        description=description,
+        reported_by=reported_by,
+        verification_email=verification_email,
+        photo_name=photo_name,
+        pm_tag=pm_tag == "1",
+    )
+    session.add(record)
+    add_audit(session, "Submitted", "Maintenance", maintenance_id,
+              f"{reported_by} reported {priority} {category} at {room_code}", reported_by)
+    session.commit()
+    return RedirectResponse(f"/thanks?id={maintenance_id}", status_code=303)
+
 @app.get("/thanks", response_class=HTMLResponse)
-def thanks(request: Request):
+def thanks(request: Request, id: str = ""):
     return templates.TemplateResponse("thanks.html", {
         "request": request,
         "admin": can_view_requests(request),
         "superadmin": is_superadmin(request),
+        "tracking_id": id,
+    })
+
+
+@app.get("/lookup", response_class=HTMLResponse)
+def lookup_form(request: Request, tracking_id: str = "", session: Session = Depends(get_session)):
+    record = None
+    record_type = ""
+    tracking_id = tracking_id.strip()
+    if tracking_id:
+        if tracking_id.startswith("MEETDGC"):
+            record = session.exec(select(MeetingRequest).where(MeetingRequest.booking_id == tracking_id)).first()
+            record_type = "Meeting"
+        elif tracking_id.startswith("M-NGR-DGC"):
+            record = session.exec(select(MessengerRequest).where(MessengerRequest.request_id == tracking_id)).first()
+            record_type = "Bearer"
+        elif tracking_id.startswith("INC-DGC"):
+            record = session.exec(select(IncidentReport).where(IncidentReport.incident_id == tracking_id)).first()
+            record_type = "Incident"
+        elif tracking_id.startswith("MNT-DGC"):
+            record = session.exec(select(MaintenanceReport).where(MaintenanceReport.maintenance_id == tracking_id)).first()
+            record_type = "Maintenance"
+    return templates.TemplateResponse("lookup.html", {
+        "request": request,
+        "admin": can_view_requests(request),
+        "superadmin": is_superadmin(request),
+        "tracking_id": tracking_id,
+        "record": record,
+        "record_type": record_type,
     })
 
 @app.get("/my-requests", response_class=HTMLResponse)
@@ -790,13 +1083,61 @@ def admin_user_reset_password(
 
 
 @app.post("/admin/meetings/{mid}/status")
-def admin_meeting_status(request: Request, mid: int, status: str = Form(...), session: Session = Depends(get_session)):
+def admin_meeting_status(
+    request: Request,
+    mid: int,
+    status: str = Form(...),
+    new_start_date: str = Form(""),
+    new_start_time: str = Form(""),
+    new_end_date: str = Form(""),
+    new_end_time: str = Form(""),
+    new_location: str = Form(""),
+    reason: str = Form(""),
+    session: Session = Depends(get_session),
+):
     if not can_view_requests(request):
         return RedirectResponse("/login", status_code=303)
     m = session.get(MeetingRequest, mid)
     if m:
-        m.status = status
+        if status in {"Postponed", "Rescheduled"}:
+            if status == "Rescheduled":
+                if not all([new_start_date, new_start_time, new_end_date, new_end_time]):
+                    raise HTTPException(status_code=400, detail="Rescheduled bookings require new date and time fields.")
+                new_start = datetime.combine(
+                    datetime.strptime(new_start_date, "%Y-%m-%d").date(),
+                    datetime.strptime(new_start_time, "%H:%M").time(),
+                )
+                new_end = datetime.combine(
+                    datetime.strptime(new_end_date, "%Y-%m-%d").date(),
+                    datetime.strptime(new_end_time, "%H:%M").time(),
+                )
+                if new_end <= new_start:
+                    raise HTTPException(status_code=400, detail="New booking end must be after the start.")
+                target_location = new_location.strip() or m.location
+                conflict = check_meeting_conflict(
+                    session, new_start, new_end, target_location,
+                    gap_minutes=20, equipment=m.equipment_checklist,
+                )
+                if conflict and conflict.id != m.id:
+                    raise HTTPException(status_code=409, detail=f"Conflict with booking {conflict.booking_id}.")
+                m.start_date = new_start.date()
+                m.start_time = new_start.time()
+                m.end_date = new_end.date()
+                m.end_time = new_end.time()
+                m.location = target_location
+                m.status = "Rescheduled"
+            else:
+                m.status = "Postponed"
+            revision_match = re.search(r"Rev\s*(\d+)", m.booking_id)
+            revision = int(revision_match.group(1)) + 1 if revision_match else 1
+            m.booking_id = re.sub(r"\s*–\s*Rescheduled.*$", "", m.booking_id)
+            m.booking_id = f"{m.booking_id} – Rescheduled – Rev {revision}"
+        else:
+            m.status = status
         session.add(m)
+        actor = str(request.session.get("role") or "Administrator")
+        add_audit(session, f"Status changed: {status}", "Meeting", m.booking_id,
+                  f"Meeting status changed to {status}. {reason}".strip(), actor)
         session.commit()
         att_rows = session.exec(select(MeetingAttendee).where(MeetingAttendee.meeting_id == m.id)).all()
         att_names = [a.attendee_name for a in att_rows]
@@ -906,6 +1247,9 @@ def admin_messenger_status(request: Request, rid: int, status: str = Form(...), 
     if r:
         r.status = status
         session.add(r)
+        actor = str(request.session.get("role") or "Administrator")
+        add_audit(session, f"Status changed: {status}", "Bearer", r.request_id,
+                  f"Bearer request status changed to {status}", actor)
         session.commit()
         req_email = staff_email(session, r.requested_by)
         to_emails = [req_email] if req_email else []
@@ -925,3 +1269,219 @@ def admin_messenger_status(request: Request, rid: int, status: str = Form(...), 
             to_email=to_emails,
         )
     return RedirectResponse("/admin", status_code=303)
+
+
+@app.get("/admin/operations", response_class=HTMLResponse)
+def admin_operations(request: Request, session: Session = Depends(get_session)):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse("admin_operations.html", {
+        "request": request,
+        "admin": True,
+        "superadmin": is_superadmin(request),
+        "maintenance": session.exec(select(MaintenanceReport).order_by(MaintenanceReport.submitted_ts.desc())).all(),
+        "incidents": session.exec(select(IncidentReport).order_by(IncidentReport.submitted_ts.desc())).all(),
+        "blackouts": session.exec(select(BlackoutDate).order_by(BlackoutDate.start_date.desc())).all(),
+        "posts": session.exec(select(PostAssignment).order_by(PostAssignment.post_name)).all(),
+        "sla_settings": session.exec(select(SLASetting).order_by(SLASetting.name)).all(),
+        "audit": session.exec(select(AuditLog).order_by(AuditLog.event_ts.desc()).limit(500)).all(),
+    })
+
+
+@app.post("/admin/blackouts")
+def blackout_create(
+    request: Request,
+    service_affected: str = Form(...),
+    start_date: date = Form(...),
+    end_date: date = Form(...),
+    all_day: str = Form("1"),
+    start_time: str = Form(""),
+    end_time: str = Form(""),
+    reason_category: str = Form(...),
+    public_message: str = Form(...),
+    session: Session = Depends(get_session),
+):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    if end_date < start_date:
+        raise HTTPException(status_code=400, detail="Blackout end date must not precede start date.")
+    record = BlackoutDate(
+        service_affected=service_affected,
+        start_date=start_date,
+        end_date=end_date,
+        all_day=all_day == "1",
+        start_time=datetime.strptime(start_time, "%H:%M").time() if start_time else None,
+        end_time=datetime.strptime(end_time, "%H:%M").time() if end_time else None,
+        reason_category=reason_category,
+        public_message=public_message,
+        created_by=str(request.session.get("role") or "Administrator"),
+    )
+    session.add(record)
+    add_audit(session, "Created", "Blackout", str(record.id or ""),
+              f"{service_affected}: {start_date} to {end_date}", record.created_by)
+    session.commit()
+    return RedirectResponse("/admin/operations", status_code=303)
+
+
+@app.post("/admin/maintenance/{mid}/status")
+def maintenance_update(
+    request: Request,
+    mid: int,
+    lifecycle_status: str = Form(...),
+    findings: str = Form(""),
+    vendor: str = Form(""),
+    quote_status: str = Form(""),
+    target_completion: str = Form(""),
+    closeout_notes: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    record = session.get(MaintenanceReport, mid)
+    if not record:
+        raise HTTPException(status_code=404, detail="Maintenance report not found.")
+    record.lifecycle_status = lifecycle_status
+    record.findings = findings
+    record.vendor = vendor
+    record.quote_status = quote_status
+    record.closeout_notes = closeout_notes
+    record.target_completion = datetime.strptime(target_completion, "%Y-%m-%d").date() if target_completion else None
+    record.updated_ts = datetime.utcnow()
+    actor = str(request.session.get("role") or "Administrator")
+    session.add(record)
+    add_audit(session, f"Lifecycle: {lifecycle_status}", "Maintenance", record.maintenance_id,
+              closeout_notes or findings or lifecycle_status, actor)
+    session.commit()
+    return RedirectResponse("/admin/operations", status_code=303)
+
+
+@app.post("/admin/sla")
+def sla_update(
+    request: Request,
+    name: str = Form(...),
+    target_hours: int = Form(...),
+    session: Session = Depends(get_session),
+):
+    if not is_superadmin(request):
+        return RedirectResponse("/login", status_code=303)
+    if target_hours < 1:
+        raise HTTPException(status_code=400, detail="SLA target must be at least 1 hour.")
+    record = session.exec(select(SLASetting).where(SLASetting.name == name.strip())).first()
+    if record:
+        record.target_hours = target_hours
+        record.updated_by = "superadmin"
+        record.updated_ts = datetime.utcnow()
+    else:
+        record = SLASetting(name=name.strip(), target_hours=target_hours, updated_by="superadmin")
+    session.add(record)
+    add_audit(session, "SLA Adjusted", "SLA", name.strip(),
+              f"Target changed to {target_hours} hours", "superadmin")
+    session.commit()
+    return RedirectResponse("/admin/operations", status_code=303)
+
+
+@app.post("/admin/posts")
+def post_assignment_update(
+    request: Request,
+    post_name: str = Form(...),
+    post_id: str = Form(...),
+    extension: str = Form(""),
+    room_code: str = Form(""),
+    branch: str = Form(""),
+    system_role: str = Form(""),
+    assigned_individual: str = Form(""),
+    assignment_status: str = Form("Substantive"),
+    leave_status: str = Form("Active"),
+    effective_start: str = Form(""),
+    effective_end: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    if not is_superadmin(request):
+        return RedirectResponse("/login", status_code=303)
+    record = session.exec(select(PostAssignment).where(PostAssignment.post_id == post_id.strip())).first()
+    if record:
+        record.post_name = post_name.strip()
+        record.extension = extension.strip()
+        record.room_code = room_code.strip()
+        record.branch = branch.strip()
+        record.system_role = system_role.strip()
+        record.assigned_individual = assigned_individual.strip()
+        record.assignment_status = assignment_status
+        record.leave_status = leave_status
+        record.effective_start = datetime.strptime(effective_start, "%Y-%m-%d").date() if effective_start else None
+        record.effective_end = datetime.strptime(effective_end, "%Y-%m-%d").date() if effective_end else None
+    else:
+        record = PostAssignment(
+            post_name=post_name.strip(),
+            post_id=post_id.strip(),
+            extension=extension.strip(),
+            room_code=room_code.strip(),
+            branch=branch.strip(),
+            system_role=system_role.strip(),
+            assigned_individual=assigned_individual.strip(),
+            assignment_status=assignment_status,
+            leave_status=leave_status,
+            effective_start=datetime.strptime(effective_start, "%Y-%m-%d").date() if effective_start else None,
+            effective_end=datetime.strptime(effective_end, "%Y-%m-%d").date() if effective_end else None,
+        )
+    session.add(record)
+    add_audit(session, "Post Assignment Changed", "Post", post_id.strip(),
+              f"{assigned_individual} assigned {assignment_status}; leave {leave_status}",
+              str(request.session.get("role") or "Administrator"))
+    session.commit()
+    return RedirectResponse("/admin/operations", status_code=303)
+
+
+@app.get("/admin/exports/audit.csv")
+def export_audit_csv(request: Request, session: Session = Depends(get_session)):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    rows = session.exec(select(AuditLog).order_by(AuditLog.event_ts.desc())).all()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Event Time", "Event", "Record Type", "Record ID", "Actor", "Details"])
+    for row in rows:
+        writer.writerow([row.event_ts.isoformat(), row.event_type, row.record_type, row.record_id, row.actor, row.details])
+    return StreamingResponse(
+        io.BytesIO(output.getvalue().encode("utf-8-sig")),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="dgc-audit-trail.csv"'},
+    )
+
+
+@app.get("/admin/exports/{report_type}.csv")
+def export_report_csv(report_type: str, request: Request, session: Session = Depends(get_session)):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    if report_type == "meetings":
+        writer.writerow(["Booking ID", "Requester", "Location", "Start", "End", "Status", "Confidentiality"])
+        for r in session.exec(select(MeetingRequest).order_by(MeetingRequest.submitted_ts.desc())).all():
+            writer.writerow([r.booking_id, r.requested_by, r.location,
+                             f"{r.start_date} {r.start_time}", f"{r.end_date} {r.end_time}",
+                             r.status, r.confidential])
+    elif report_type == "bearers":
+        writer.writerow(["Request ID", "Requester", "Pickup", "Destination", "Urgency", "Required By", "Status"])
+        for r in session.exec(select(MessengerRequest).order_by(MessengerRequest.submitted_ts.desc())).all():
+            writer.writerow([r.request_id, r.requested_by, r.pickup_location, r.destination_name,
+                             r.urgency_level,
+                             f"{r.required_by_date or ''} {r.required_by_time or ''}".strip(),
+                             r.status])
+    elif report_type == "maintenance":
+        writer.writerow(["Maintenance ID", "Room", "Category", "Priority", "Status", "Reported By", "Submitted"])
+        for r in session.exec(select(MaintenanceReport).order_by(MaintenanceReport.submitted_ts.desc())).all():
+            writer.writerow([r.maintenance_id, r.room_code, r.category, r.priority,
+                             r.lifecycle_status, r.reported_by, r.submitted_ts.isoformat()])
+    elif report_type == "incidents":
+        writer.writerow(["Incident ID", "Location", "Type", "Date", "Time", "Reported By", "Status"])
+        for r in session.exec(select(IncidentReport).order_by(IncidentReport.submitted_ts.desc())).all():
+            writer.writerow([r.incident_id, r.location, r.incident_type, r.incident_date,
+                             r.incident_time, r.reported_by, r.status])
+    else:
+        raise HTTPException(status_code=404, detail="Unknown report type.")
+    return StreamingResponse(
+        io.BytesIO(output.getvalue().encode("utf-8-sig")),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="dgc-{report_type}.csv"'},
+    )

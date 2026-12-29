@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-shield-check"></i> Guardhouse / Front-Desk Mode</h1>
+  <p class="lead">{{ today }} - approved external visitors and bearer departures only.</p>
+</div>
+<div class="section-header"><h2>External Visitors</h2></div>
+<section class="card">
+  {% if external %}
+  <div class="table-wrap"><table><tr><th>Booking</th><th>Time</th><th>Room / Area</th><th>Requestor</th></tr>
+  {% for m in external %}<tr><td>{{ m.booking_id }}</td><td>{{ m.start_time }} - {{ m.end_time }}</td><td>{{ m.location }}</td><td>{{ m.requested_by }}</td></tr>{% endfor %}
+  </table></div>
+  {% else %}<p>No approved external visitors today.</p>{% endif %}
+</section>
+<div class="section-header"><h2>Bearer Departures</h2></div>
+<section class="card">
+  {% if bearers %}
+  <div class="table-wrap"><table><tr><th>Request</th><th>Destination</th><th>Urgency</th><th>Required By</th><th>Status</th></tr>
+  {% for r in bearers %}<tr><td>{{ r.request_id }}</td><td>{{ r.destination_name }}</td><td>{{ r.urgency_level }}</td><td>{{ r.required_by_time or '-' }}</td><td>{{ r.status }}</td></tr>{% endfor %}
+  </table></div>
+  {% else %}<p>No bearer departures today.</p>{% endif %}
+</section>
+{% endblock %}

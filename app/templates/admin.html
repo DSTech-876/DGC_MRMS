@@ -112,8 +112,16 @@
           <option>Approved</option>
           <option>Declined</option>
           <option>Cancelled</option>
+          <option>Postponed</option>
+          <option>Rescheduled</option>
           <option>Completed</option>
         </select>
+        <input type="date" name="new_start_date" title="New start date for rescheduling">
+        <input type="time" name="new_start_time" title="New start time">
+        <input type="date" name="new_end_date" title="New end date">
+        <input type="time" name="new_end_time" title="New end time">
+        <input name="new_location" placeholder="New room code (optional)" title="New location">
+        <input name="reason" placeholder="Reason" title="Change reason">
         <button class="btn small" type="submit"><i class="lucide-check"></i> Set</button>
       </form>
     </td>

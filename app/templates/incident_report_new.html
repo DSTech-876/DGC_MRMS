@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-shield-alert"></i> Incident Report</h1>
+  <p class="lead">Complete the standardized 10-field DGC incident report.</p>
+</div>
+<form method="post" class="card grid">
+  <label>1. Location
+    <select name="location" required>
+      <option value="">Select room or area</option>
+      {% for loc in locations %}<option value="{{ loc }}">{{ loc }}</option>{% endfor %}
+      {% for s in staff %}<option value="{{ s.office }}">{{ s.office }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>2. Incident Type
+    <select name="incident_type" required>
+      <option>Accident / Injury</option><option>Security</option><option>Safety</option>
+      <option>Property</option><option>Staff Conduct</option><option>Insubordination</option>
+      <option>Refusal of Duty</option><option>Other</option>
+    </select>
+  </label>
+  <label>3. Date <input type="date" name="incident_date" required></label>
+  <label>4. Time <input type="time" name="incident_time" required></label>
+  <label>5. Reported By
+    <select name="reported_by" required>
+      <option value="">Select staff member</option>
+      {% for s in staff %}<option value="{{ s.display }}">{{ s.display }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>DGC Email Verification <input type="email" name="verification_email" required></label>
+  <label>6. Verified / Witnessed By <input name="witnessed_by" placeholder="Optional"></label>
+  <label class="incident-description">7. Description <textarea name="description" required rows="4"></textarea></label>
+  <label>8. Actions Taken on Site <textarea name="actions_taken" rows="3"></textarea></label>
+  <label>9. Proposal to Fix / Correct <textarea name="proposal" rows="3"></textarea></label>
+  <label>10. Reported To <input name="reported_to"></label>
+  <button class="btn" type="submit">Submit Incident Report</button>
+</form>
+{% endblock %}

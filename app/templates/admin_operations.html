@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-briefcase-business"></i> Operations Administration</h1>
+</div>
+
+<div class="section-header"><h2>Blackout / Blockout Dates</h2></div>
+<section class="card">
+  <form method="post" action="/admin/blackouts" class="grid">
+    <label>Service<select name="service_affected"><option>All Services / Compound-Wide</option><option>Bearer Services Only</option><option>Specific Meeting Room(s)</option></select></label>
+    <label>Start Date <input type="date" name="start_date" required></label>
+    <label>End Date <input type="date" name="end_date" required></label>
+    <label><input type="checkbox" name="all_day" value="1" checked> All day</label>
+    <label>Start Time <input type="time" name="start_time"></label>
+    <label>End Time <input type="time" name="end_time"></label>
+    <label>Reason<select name="reason_category"><option>Public Holiday</option><option>Staff Leave/Absence</option><option>Training</option><option>Maintenance/Fumigation</option><option>Internal Reassignment</option><option>Emergency Closure</option><option>Other</option></select></label>
+    <label>Public Message <input name="public_message" required></label>
+    <button class="btn" type="submit">Create Blackout</button>
+  </form>
+  {% if blackouts %}
+  <div class="table-wrap"><table><tr><th>Service</th><th>Dates</th><th>Reason</th><th>Message</th></tr>
+  {% for b in blackouts %}<tr><td>{{ b.service_affected }}</td><td>{{ b.start_date }} - {{ b.end_date }}</td><td>{{ b.reason_category }}</td><td>{{ b.public_message }}</td></tr>{% endfor %}
+  </table></div>{% endif %}
+</section>
+
+<div class="section-header"><h2>Maintenance Lifecycle</h2></div>
+<section class="card">
+  {% if maintenance %}
+  <div class="table-wrap"><table><tr><th>ID</th><th>Area</th><th>Priority</th><th>Status</th><th>Lifecycle Update</th></tr>
+  {% for r in maintenance %}
+  <tr><td><strong>{{ r.maintenance_id }}</strong></td><td>{{ r.room_code }}<br>{{ r.category }}</td><td>{{ r.priority }}</td><td>{{ r.lifecycle_status }}</td>
+  <td><form method="post" action="/admin/maintenance/{{ r.id }}/status" class="grid">
+    <select name="lifecycle_status">{% for s in ["Reported","Inspection","Quotation","Procurement Approval","Execution","Verified / Closed"] %}<option {% if r.lifecycle_status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+    <input name="findings" value="{{ r.findings }}" placeholder="Findings">
+    <input name="vendor" value="{{ r.vendor }}" placeholder="Vendor">
+    <input name="quote_status" value="{{ r.quote_status }}" placeholder="Quote status">
+    <input type="date" name="target_completion" value="{{ r.target_completion or '' }}">
+    <textarea name="closeout_notes" placeholder="Closeout notes">{{ r.closeout_notes }}</textarea>
+    <button class="btn small" type="submit">Update</button>
+  </form></td></tr>
+  {% endfor %}</table></div>
+  {% else %}<div class="empty-state"><p>No maintenance reports.</p></div>{% endif %}
+</section>
+
+<div class="section-header"><h2>Incident Reports</h2></div>
+<section class="card">
+  {% if incidents %}
+  <div class="table-wrap"><table><tr><th>ID</th><th>Location</th><th>Type</th><th>When</th><th>Reporter</th><th>Status</th></tr>
+  {% for r in incidents %}<tr><td><strong>{{ r.incident_id }}</strong></td><td>{{ r.location }}</td><td>{{ r.incident_type }}</td><td>{{ r.incident_date }} {{ r.incident_time }}</td><td>{{ r.reported_by }}</td><td>{{ r.status }}</td></tr>{% endfor %}
+  </table></div>{% else %}<p>No incident reports.</p>{% endif %}
+</section>
+
+{% if superadmin %}
+<div class="section-header"><h2>SLA Targets</h2></div>
+<section class="card">
+  <form method="post" action="/admin/sla" class="inline">
+    <input name="name" placeholder="SLA name" required>
+    <input type="number" name="target_hours" min="1" required>
+    <button class="btn small" type="submit">Save SLA</button>
+  </form>
+</section>
+
+<div class="section-header"><h2>Dynamic Post Assignments</h2></div>
+<section class="card">
+  <form method="post" action="/admin/posts" class="grid">
+    <label>Official Post Name <input name="post_name" required></label>
+    <label>Post ID <input name="post_id" required></label>
+    <label>Extension <input name="extension"></label>
+    <label>Room Code <input name="room_code"></label>
+    <label>Branch <input name="branch"></label>
+    <label>System Role <input name="system_role"></label>
+    <label>Assigned Individual <input name="assigned_individual"></label>
+    <label>Assignment Status <select name="assignment_status"><option>Substantive</option><option>Acting</option><option>Relief</option><option>Vacant</option></select></label>
+    <label>Leave Status <select name="leave_status"><option>Active</option><option>On Vacation</option><option>Sick Leave</option><option>Training / Off-Site</option></select></label>
+    <label>Effective Start <input type="date" name="effective_start"></label>
+    <label>Effective End <input type="date" name="effective_end"></label>
+    <button class="btn" type="submit">Save Post Assignment</button>
+  </form>
+</section>
+{% endif %}
+
+<div class="section-header"><h2>CSV Reports</h2></div>
+<section class="card">
+  <div class="btn-group">
+    <a class="btn small btn-outline" href="/admin/exports/meetings.csv">Meeting Utilization</a>
+    <a class="btn small btn-outline" href="/admin/exports/bearers.csv">Bearer Performance</a>
+    <a class="btn small btn-outline" href="/admin/exports/maintenance.csv">Maintenance & Faults</a>
+    <a class="btn small btn-outline" href="/admin/exports/incidents.csv">Incidents Summary</a>
+  </div>
+</section>
+
+<div class="section-header"><h2>Immutable Audit Trail</h2></div>
+<section class="card">
+  <a class="btn small" href="/admin/exports/audit.csv"><i class="lucide-download"></i> Export Audit Trail CSV</a>
+  {% if audit %}
+  <div class="table-wrap"><table><tr><th>Time</th><th>Event</th><th>Record</th><th>Actor</th><th>Details</th></tr>
+  {% for r in audit %}<tr><td>{{ r.event_ts }}</td><td>{{ r.event_type }}</td><td>{{ r.record_type }} {{ r.record_id }}</td><td>{{ r.actor }}</td><td>{{ r.details }}</td></tr>{% endfor %}
+  </table></div>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-search"></i> Read-Only Status Lookup</h1>
+</div>
+<section class="card">
+  <form method="get" class="grid">
+    <label>Tracking ID
+      <input name="tracking_id" value="{{ tracking_id }}" placeholder="MEETDGC1, M-NGR-DGC-01, INC-DGC-1 or MNT-DGC-1" required>
+    </label>
+    <button class="btn" type="submit">Check Status</button>
+  </form>
+</section>
+{% if tracking_id %}
+<section class="card">
+  {% if record %}
+    <h2>{{ record_type }}: {{ tracking_id }}</h2>
+    <p><strong>Status:</strong> {{ record.status if record_type in ['Meeting','Bearer'] else (record.lifecycle_status if record_type == 'Maintenance' else record.status) }}</p>
+    {% if record_type == 'Meeting' %}
+      <p>{{ record.location }} | {{ record.start_date }} {{ record.start_time }} - {{ record.end_time }}</p>
+    {% elif record_type == 'Bearer' %}
+      <p>{{ record.pickup_location }} to {{ record.destination_name }}</p>
+    {% elif record_type == 'Incident' %}
+      <p>{{ record.location }} | {{ record.incident_type }} | {{ record.incident_date }} {{ record.incident_time }}</p>
+    {% else %}
+      <p>{{ record.room_code }} | {{ record.category }} | {{ record.priority }}</p>
+    {% endif %}
+  {% else %}
+    <p class="note">No matching request was found for this tracking ID.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
