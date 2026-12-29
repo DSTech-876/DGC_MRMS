@@ -28,6 +28,11 @@
       <a href="/my-requests"><i class="lucide-search"></i> My Requests</a>
       {% if admin %}
         <a href="/admin"><i class="lucide-layout-dashboard"></i> Dashboard</a>
+      {% endif %}
+      {% if request.session.get("role") in ["property_officer", "admin", "superadmin"] %}
+        <a href="/incidents"><i class="lucide-clipboard-list"></i> Incident Log</a>
+      {% endif %}
+      {% if request.session.get("role") %}
         <a href="/logout"><i class="lucide-log-out"></i> Logout</a>
       {% else %}
         <a href="/login"><i class="lucide-lock"></i> Login</a>

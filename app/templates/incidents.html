@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-clipboard-list"></i> Property Incident Log</h1>
+  <p class="lead">Record property issues, assign follow-up, and track each incident through resolution.</p>
+</div>
+
+<section class="card incident-create">
+  <h2><i class="lucide-circle-plus"></i> Log an Incident</h2>
+  <form method="post" action="/incidents" class="grid">
+    <label>Incident title <input name="title" required maxlength="200" placeholder="Short summary"></label>
+    <label>Incident date <input name="incident_date" type="date" required></label>
+    <label>Location <input name="location" required maxlength="200" placeholder="Building, floor, or room"></label>
+    <label>Category
+      <select name="category">
+        <option value="">Select category...</option>
+        <option>Maintenance</option><option>Safety</option><option>Security</option>
+        <option>Utilities</option><option>Cleaning</option><option>Other</option>
+      </select>
+    </label>
+    <label>Priority
+      <select name="priority">
+        <option>Low</option><option selected>Medium</option><option>High</option><option>Critical</option>
+      </select>
+    </label>
+    <label>Reported by <input name="reported_by" maxlength="160" placeholder="Name"></label>
+    <label class="incident-description">Description <textarea name="description" rows="3" maxlength="5000" required placeholder="Describe the issue and any immediate action taken"></textarea></label>
+    <button class="btn" type="submit"><i class="lucide-plus"></i> Save Incident</button>
+  </form>
+</section>
+
+<div class="section-header"><i class="lucide-list-checks"></i><h2>Incident Register <span class="chip">{{ incidents|length }} total</span></h2></div>
+<section class="card">
+{% if incidents %}
+<div class="table-wrap">
+<table>
+  <tr><th>Incident</th><th>Date / Location</th><th>Priority</th><th>Description</th><th>Status & Follow-up</th></tr>
+  {% for incident in incidents %}
+  <tr>
+    <td><strong>{{ incident.title }}</strong><br><span class="chip">{{ incident.category or "Uncategorised" }}</span><br><small>Reported by {{ incident.reported_by or "Not specified" }}</small></td>
+    <td>{{ incident.incident_date }}<br>{{ incident.location }}</td>
+    <td><span class="status-badge priority-{{ incident.priority|lower }}">{{ incident.priority }}</span></td>
+    <td class="incident-description">{{ incident.description }}{% if incident.resolution_notes %}<br><strong>Notes:</strong> {{ incident.resolution_notes }}{% endif %}</td>
+    <td>
+      <form method="post" action="/incidents/{{ incident.id }}/update" class="incident-update">
+        <select name="status" aria-label="Incident status">
+          {% for status in ["Open", "In Progress", "Resolved", "Closed"] %}
+          <option value="{{ status }}" {% if incident.status == status %}selected{% endif %}>{{ status }}</option>
+          {% endfor %}
+        </select>
+        <select name="assigned_to" aria-label="Assigned to">
+          <option value="">Unassigned</option>
+          {% for person in staff %}
+          <option value="{{ person.display }}" {% if incident.assigned_to == person.display %}selected{% endif %}>{{ person.display }}</option>
+          {% endfor %}
+        </select>
+        <textarea name="resolution_notes" rows="2" maxlength="3000" aria-label="Resolution notes" placeholder="Action / resolution notes">{{ incident.resolution_notes }}</textarea>
+        <button class="btn small" type="submit"><i class="lucide-save"></i> Update</button>
+      </form>
+      <small>Updated {{ incident.updated_ts.strftime("%Y-%m-%d %H:%M") }} UTC</small>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}
+<div class="empty-state"><i class="lucide-inbox"></i><p>No incidents have been logged.</p></div>
+{% endif %}
+</section>
+{% endblock %}

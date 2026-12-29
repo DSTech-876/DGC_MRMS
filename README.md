@@ -4,7 +4,10 @@ This is a runnable starter web app that mirrors an Excel workflow:
 - Staff submit **Meeting** and **Messenger** requests (Status = Pending only)
 - Admin approves/declines from an Admin dashboard
 - Meeting conflict checks enforce a **15-minute gap** per location
-- Roles: **superadmin**, **admin**, **requestor**, **messenger**
+- Room availability calendar highlights booked days while creating a meeting request
+- Property incident register for maintenance, safety, and other property follow-up
+- Roles: **superadmin**, **admin**, **property_officer**, **requestor**, **messenger**
+- Admins can reset staff passwords; staff sign in with their profile email address
 - Superadmin can manage users/roles and disable email notifications globally
 
 ## Quick start
@@ -42,6 +45,8 @@ uvicorn app.main:app --reload
 
 Change these before deployment Mr Ewan by setting environment variables (see app/config.py).
 Seed data lives in `data/seed.json`.
+
+Superadmins can add staff email addresses and assign the **Property Officer** role from **Manage Staff Users**. Admins can set/reset passwords from the staff account page; staff sign in with their profile email, or their display name when no email is on file. Passwords must be at least 12 characters and are stored as salted PBKDF2 hashes. The property officer, admins, and superadmins can use the incident log.
 
 ## Deploy to Linux server (/opt, port 8082)
 
