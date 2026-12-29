@@ -10,6 +10,12 @@
   <a class="btn small btn-outline" href="/admin/system"><i class="lucide-settings"></i> System Settings</a>
 </div>
 {% endif %}
+<div class="btn-group">
+  <a class="btn small btn-outline" href="/incidents"><i class="lucide-clipboard-list"></i> Property Incident Log</a>
+  {% if superadmin or admin %}
+    <a class="btn small btn-outline" href="/admin/users"><i class="lucide-key-round"></i> Reset Staff Passwords</a>
+  {% endif %}
+</div>
 
 <!-- Summary Stats -->
 <section class="stats-grid">

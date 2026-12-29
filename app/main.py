@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Request, Form, Depends, HTTPException
-from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
+from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -20,7 +20,7 @@ from .seed import (
     email_notifications_enabled,
     set_email_notifications_enabled,
 )
-from .models import MeetingRequest, MessengerRequest, MeetingAttendee, Staff
+from .models import MeetingRequest, MessengerRequest, MeetingAttendee, PropertyIncident, Staff
 from .utils import (
     next_meeting_booking_id,
     next_messenger_request_id,
@@ -31,7 +31,15 @@ from .utils import (
     staff_emails_for_roles,
     staff_can_submit_requests,
 )
-from .auth import authenticate_user, is_admin, is_superadmin, can_view_requests
+from .auth import (
+    authenticate_user,
+    can_manage_incidents,
+    can_view_requests,
+    current_role,
+    hash_password,
+    is_admin,
+    is_superadmin,
+)
 from .config import SECRET_KEY
 from .notifications import (
     notify_meeting_submitted,
@@ -62,7 +70,7 @@ SYSTEM_LIST_LABELS = {
     "item_types": "Item Types",
     "goj_agencies": "GOJ Agencies",
 }
-STAFF_ROLES = ["superadmin", "admin", "requestor", "messenger"]
+STAFF_ROLES = ["superadmin", "admin", "property_officer", "requestor", "messenger"]
 
 
 @app.get("/logo")
@@ -150,11 +158,13 @@ def login_form(request: Request):
     })
 
 @app.post("/login")
-def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    role = authenticate_user(username, password)
+def login(request: Request, username: str = Form(...), password: str = Form(...), session: Session = Depends(get_session)):
+    role = authenticate_user(username, password, session)
     if role:
+        request.session.clear()
         request.session["role"] = role
-        return RedirectResponse("/admin", status_code=303)
+        destination = "/incidents" if role == "property_officer" else "/admin" if role in {"admin", "superadmin"} else "/"
+        return RedirectResponse(destination, status_code=303)
     return templates.TemplateResponse("login.html", {
         "request": request,
         "error": "Invalid credentials",
@@ -185,6 +195,39 @@ def meeting_new(request: Request, session: Session = Depends(get_session)):
         "confidential_opts": l["confidential_opts"],
     })
 
+
+@app.get("/meetings/availability")
+def meeting_availability(month: str, session: Session = Depends(get_session)):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise HTTPException(status_code=422, detail="Month must use YYYY-MM format.")
+    try:
+        month_start = date.fromisoformat(f"{month}-01")
+        if month_start.year == date.max.year and month_start.month == 12:
+            raise ValueError("Month is out of range.")
+        next_month = date(
+            month_start.year + (month_start.month == 12),
+            1 if month_start.month == 12 else month_start.month + 1,
+            1,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Month is out of range.") from exc
+    month_end = date.fromordinal(next_month.toordinal() - 1)
+    meetings = session.exec(
+        select(MeetingRequest)
+        .where(MeetingRequest.status != "Declined")
+        .where(MeetingRequest.start_date <= month_end)
+        .where(MeetingRequest.end_date >= month_start)
+    ).all()
+    return JSONResponse([
+        {
+            "start": max(m.start_date, month_start).isoformat(),
+            "end": min(m.end_date, month_end).isoformat(),
+            "location": m.location,
+        }
+        for m in meetings
+    ])
+
+
 @app.post("/meetings/new")
 def meeting_create(
     request: Request,
@@ -211,6 +254,10 @@ def meeting_create(
     et = datetime.strptime(end_time, "%H:%M").time()
     start_dt = datetime.combine(start_date, st)
     end_dt = datetime.combine(end_date, et)
+    if end_dt <= start_dt:
+        return templates.TemplateResponse("error.html", {"request": request, "admin": is_admin(request),
+            "title":"Invalid Booking Time",
+            "message":"The booking end date and time must be after its start date and time."}, status_code=400)
     conflict = check_meeting_conflict(session, start_dt, end_dt, location, gap_minutes=15)
     if conflict:
         return templates.TemplateResponse("error.html", {"request": request, "admin": is_admin(request),
@@ -568,13 +615,13 @@ def admin_test_email(
 
 @app.get("/admin/users", response_class=HTMLResponse)
 def admin_users(request: Request, session: Session = Depends(get_session)):
-    if not is_superadmin(request):
+    if not can_view_requests(request):
         return RedirectResponse("/login", status_code=303)
     users = session.exec(select(Staff).order_by(Staff.display)).all()
     return templates.TemplateResponse("admin_users.html", {
         "request": request,
         "admin": True,
-        "superadmin": True,
+        "superadmin": is_superadmin(request),
         "roles": STAFF_ROLES,
         "users": users,
         "error": None,
@@ -621,6 +668,17 @@ def admin_user_add(
             "users": users,
             "error": f"A user named '{display_clean}' already exists.",
         })
+    email_clean = email.strip()
+    if email_clean and any(u.email.casefold() == email_clean.casefold() for u in existing):
+        users = session.exec(select(Staff).order_by(Staff.display)).all()
+        return templates.TemplateResponse("admin_users.html", {
+            "request": request,
+            "admin": True,
+            "superadmin": True,
+            "roles": STAFF_ROLES,
+            "users": users,
+            "error": "A staff account with that email already exists.",
+        })
 
     role_clean = role.strip().casefold()
     if role_clean not in STAFF_ROLES:
@@ -635,7 +693,7 @@ def admin_user_add(
         cug=cug.strip(),
         office=office.strip(),
         floor=floor.strip(),
-        email=email.strip(),
+        email=email_clean,
     ))
     session.commit()
     return RedirectResponse("/admin/users", status_code=303)
@@ -670,6 +728,9 @@ def admin_user_update(
     existing = session.exec(select(Staff)).all()
     if any(u.id != uid and u.display.casefold() == display_clean.casefold() for u in existing):
         return RedirectResponse("/admin/users", status_code=303)
+    email_clean = email.strip()
+    if email_clean and any(u.id != uid and u.email.casefold() == email_clean.casefold() for u in existing):
+        return RedirectResponse("/admin/users", status_code=303)
 
     role_clean = role.strip().casefold()
     if role_clean not in STAFF_ROLES:
@@ -683,7 +744,7 @@ def admin_user_update(
     user.cug = cug.strip()
     user.office = office.strip()
     user.floor = floor.strip()
-    user.email = email.strip()
+    user.email = email_clean
     session.add(user)
     session.commit()
     return RedirectResponse("/admin/users", status_code=303)
@@ -698,6 +759,35 @@ def admin_user_delete(request: Request, uid: int, session: Session = Depends(get
         session.delete(user)
         session.commit()
     return RedirectResponse("/admin/users", status_code=303)
+
+
+@app.post("/admin/users/{uid}/reset-password")
+def admin_user_reset_password(
+    request: Request,
+    uid: int,
+    password: str = Form(...),
+    session: Session = Depends(get_session),
+):
+    if not can_view_requests(request):
+        return RedirectResponse("/login", status_code=303)
+    user = session.get(Staff, uid)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if len(password) < 12:
+        users = session.exec(select(Staff).order_by(Staff.display)).all()
+        return templates.TemplateResponse("admin_users.html", {
+            "request": request,
+            "admin": True,
+            "superadmin": is_superadmin(request),
+            "roles": STAFF_ROLES,
+            "users": users,
+            "error": "Password must be at least 12 characters.",
+        }, status_code=400)
+    user.password_hash = hash_password(password)
+    session.add(user)
+    session.commit()
+    return RedirectResponse("/admin/users", status_code=303)
+
 
 @app.post("/admin/meetings/{mid}/status")
 def admin_meeting_status(request: Request, mid: int, status: str = Form(...), session: Session = Depends(get_session)):
@@ -726,6 +816,87 @@ def admin_meeting_status(request: Request, mid: int, status: str = Form(...), se
             to_emails=to_emails,
         )
     return RedirectResponse("/admin", status_code=303)
+
+
+@app.get("/incidents", response_class=HTMLResponse)
+def incidents_page(request: Request, session: Session = Depends(get_session)):
+    if not can_manage_incidents(request):
+        return RedirectResponse("/login", status_code=303)
+    incidents = session.exec(
+        select(PropertyIncident).order_by(
+            PropertyIncident.incident_date.desc(), PropertyIncident.created_ts.desc()
+        )
+    ).all()
+    staff = session.exec(select(Staff).order_by(Staff.display)).all()
+    return templates.TemplateResponse("incidents.html", {
+        "request": request,
+        "admin": can_view_requests(request),
+        "superadmin": is_superadmin(request),
+        "property_officer": current_role(request) == "property_officer",
+        "incidents": incidents,
+        "staff": staff,
+        "error": None,
+    })
+
+
+@app.post("/incidents")
+def incident_create(
+    request: Request,
+    title: str = Form(...),
+    incident_date: date = Form(...),
+    location: str = Form(...),
+    category: str = Form(""),
+    priority: str = Form("Medium"),
+    description: str = Form(...),
+    reported_by: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    if not can_manage_incidents(request):
+        return RedirectResponse("/login", status_code=303)
+    title_clean, location_clean, description_clean = title.strip(), location.strip(), description.strip()
+    if not title_clean or not location_clean or not description_clean:
+        raise HTTPException(status_code=400, detail="Title, location, and description are required.")
+    if priority not in {"Low", "Medium", "High", "Critical"}:
+        raise HTTPException(status_code=400, detail="Invalid incident priority.")
+    session.add(PropertyIncident(
+        title=title_clean,
+        incident_date=incident_date,
+        location=location_clean,
+        category=category.strip(),
+        priority=priority,
+        description=description_clean,
+        reported_by=reported_by.strip(),
+    ))
+    session.commit()
+    return RedirectResponse("/incidents", status_code=303)
+
+
+@app.post("/incidents/{incident_id}/update")
+def incident_update(
+    request: Request,
+    incident_id: int,
+    status: str = Form(...),
+    assigned_to: str = Form(""),
+    resolution_notes: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    if not can_manage_incidents(request):
+        return RedirectResponse("/login", status_code=303)
+    if status not in {"Open", "In Progress", "Resolved", "Closed"}:
+        raise HTTPException(status_code=400, detail="Invalid incident status.")
+    incident = session.get(PropertyIncident, incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    assignee = assigned_to.strip()
+    if assignee and not session.exec(select(Staff).where(Staff.display == assignee)).first():
+        raise HTTPException(status_code=400, detail="Assigned staff member was not found.")
+    incident.status = status
+    incident.assigned_to = assignee
+    incident.resolution_notes = resolution_notes.strip()
+    incident.updated_ts = datetime.utcnow()
+    session.add(incident)
+    session.commit()
+    return RedirectResponse("/incidents", status_code=303)
 
 @app.post("/admin/messenger/{rid}/status")
 def admin_messenger_status(request: Request, rid: int, status: str = Form(...), session: Session = Depends(get_session)):

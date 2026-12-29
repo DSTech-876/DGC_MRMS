@@ -2,11 +2,11 @@
 {% block content %}
 <div class="page-header">
   <h1><i class="lucide-lock"></i> Admin Login</h1>
-  <p class="lead">Sign in with your admin or superadmin credentials to review and process requests.</p>
+  <p class="lead">Sign in with your account. Staff accounts use the email address and password set by an administrator.</p>
 </div>
 {% if error %}<div class="alert"><i class="lucide-alert-circle"></i> {{ error }}</div>{% endif %}
 <form method="post" class="card" style="max-width:440px;">
-  <label>Username <input name="username" required autocomplete="username" placeholder="Enter your username"></label>
+  <label>Username or staff email <input name="username" required autocomplete="username" placeholder="Admin username, staff email, or display name"></label>
   <label style="margin-top:12px;">Password <input name="password" type="password" required autocomplete="current-password" placeholder="Enter your password"></label>
   <button class="btn" type="submit" style="margin-top:16px;width:100%;justify-content:center;"><i class="lucide-log-in"></i> Sign In</button>
 </form>

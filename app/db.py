@@ -18,6 +18,7 @@ def _migrate() -> None:
         for stmt in [
             "ALTER TABLE staff ADD COLUMN email TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE staff ADD COLUMN role TEXT NOT NULL DEFAULT 'requestor'",
+            "ALTER TABLE staff ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''",
         ]:
             try:
                 conn.execute(text(stmt))

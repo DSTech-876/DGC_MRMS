@@ -2,7 +2,7 @@
 {% block content %}
 <div class="page-header">
   <h1><i class="lucide-calendar-plus"></i> New Meeting Request</h1>
-  <p class="lead">Complete the form below to request a meeting. Time conflicts at the same location are blocked automatically.</p>
+  <p class="lead">Choose a room and check its live booking calendar before requesting your meeting. Time conflicts at the same location are blocked automatically.</p>
 </div>
 <form method="post" class="card grid">
   <label><i class="lucide-calendar"></i> Request Date <input type="date" name="request_date" required></label>
@@ -22,7 +22,7 @@
   <label>Start Time <input type="time" name="start_time" required></label>
   <label>End Time <input type="time" name="end_time" required></label>
 
-  <label><i class="lucide-map-pin"></i> Location
+  <label class="room-choice"><i class="lucide-map-pin"></i> Room
     <select name="location" required>
       <option value="">Select location...</option>
       {% for loc in locations %}
@@ -30,6 +30,23 @@
       {% endfor %}
     </select>
   </label>
+
+  <section class="booking-calendar-panel" aria-label="Room booking calendar">
+    <div class="calendar-toolbar">
+      <div>
+        <h2><i class="lucide-calendar-days"></i> Room availability</h2>
+        <p class="note">Booked days are unavailable for the selected room.</p>
+      </div>
+      <div class="calendar-controls">
+        <button class="btn small btn-outline" type="button" id="calendar-prev" aria-label="Previous month"><i class="lucide-chevron-left"></i></button>
+        <strong id="calendar-month" aria-live="polite"></strong>
+        <button class="btn small btn-outline" type="button" id="calendar-next" aria-label="Next month"><i class="lucide-chevron-right"></i></button>
+      </div>
+    </div>
+    <div class="calendar-legend"><span><i class="calendar-dot available"></i> Available</span><span><i class="calendar-dot booked"></i> Booked</span></div>
+    <div class="booking-calendar" id="booking-calendar" aria-live="polite"></div>
+    <p class="calendar-message" id="calendar-message" role="status">Select a room to view availability.</p>
+  </section>
 
   <label>Meeting Type
     <select name="meeting_type">
@@ -64,6 +81,107 @@
 
   <button class="btn" type="submit"><i class="lucide-send"></i> Submit Request</button>
 </form>
-<p class="note"><i class="lucide-clock"></i> System enforces a 15-minute gap between meetings at the same location.</p>
+<p class="note"><i class="lucide-clock"></i> System enforces a 15-minute gap between meetings in the same room.</p>
 <p class="note"><i class="lucide-info"></i> Tip: Hold Ctrl (Windows/Linux) or Command (Mac) to select more than one staff attendee.</p>
+<script>
+(() => {
+  const room = document.querySelector('[name="location"]');
+  const start = document.querySelector('[name="start_date"]');
+  const end = document.querySelector('[name="end_date"]');
+  const monthLabel = document.getElementById("calendar-month");
+  const calendar = document.getElementById("booking-calendar");
+  const message = document.getElementById("calendar-message");
+  let visibleMonth = new Date();
+  let bookings = [];
+  let selectionStart = null;
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const keyOf = (year, month, day) => `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+  async function loadBookings() {
+    if (!room.value) {
+      bookings = [];
+      drawCalendar();
+      message.textContent = "Select a room to view availability.";
+      return;
+    }
+    const key = `${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, "0")}`;
+    message.textContent = "Loading availability…";
+    try {
+      const response = await fetch(`/meetings/availability?month=${key}`);
+      if (!response.ok) throw new Error("Availability could not be loaded.");
+      bookings = await response.json();
+      drawCalendar();
+      message.textContent = "Choose an available day to fill in the booking dates.";
+    } catch (error) {
+      message.textContent = error.message;
+    }
+  }
+
+  function drawCalendar() {
+    const year = visibleMonth.getFullYear();
+    const month = visibleMonth.getMonth();
+    monthLabel.textContent = visibleMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    calendar.replaceChildren();
+    names.forEach(name => {
+      const heading = document.createElement("span");
+      heading.className = "calendar-weekday";
+      heading.textContent = name;
+      calendar.append(heading);
+    });
+    const offset = new Date(year, month, 1).getDay();
+    const days = new Date(year, month + 1, 0).getDate();
+    for (let blank = 0; blank < offset; blank++) {
+      const spacer = document.createElement("span");
+      spacer.className = "calendar-day calendar-empty";
+      calendar.append(spacer);
+    }
+    for (let day = 1; day <= days; day++) {
+      const key = keyOf(year, month, day);
+      const occupied = bookings.some(item => item.location === room.value && item.start <= key && item.end >= key);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `calendar-day ${occupied ? "calendar-booked" : "calendar-available"}`;
+      button.textContent = String(day);
+      button.setAttribute("aria-label", `${key}${occupied ? ", booked" : ", available"}`);
+      button.disabled = occupied || !room.value;
+      if (start.value === key || end.value === key) button.classList.add("calendar-selected");
+      if (occupied) button.title = "This room already has a booking";
+      button.addEventListener("click", () => {
+        if (!selectionStart || (start.value && end.value && start.value !== end.value)) {
+          selectionStart = key;
+          start.value = key;
+          end.value = key;
+        } else {
+          const first = selectionStart <= key ? selectionStart : key;
+          const last = selectionStart <= key ? key : selectionStart;
+          start.value = first;
+          end.value = last;
+          selectionStart = null;
+        }
+        drawCalendar();
+      });
+      calendar.append(button);
+    }
+  }
+
+  document.getElementById("calendar-prev").addEventListener("click", () => {
+    visibleMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() - 1, 1);
+    loadBookings();
+  });
+  document.getElementById("calendar-next").addEventListener("click", () => {
+    visibleMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 1);
+    loadBookings();
+  });
+  room.addEventListener("change", loadBookings);
+  start.addEventListener("change", () => {
+    if (start.value) {
+      const [year, month] = start.value.split("-").map(Number);
+      visibleMonth = new Date(year, month - 1, 1);
+      selectionStart = start.value;
+      loadBookings();
+    }
+  });
+  drawCalendar();
+})();
+</script>
 {% endblock %}

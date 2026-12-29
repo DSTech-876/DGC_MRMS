@@ -13,6 +13,7 @@ class Staff(SQLModel, table=True):
     office: str = ""
     floor: str = ""
     email: str = ""
+    password_hash: str = ""
 
 class MeetingRequest(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -43,6 +44,23 @@ class MeetingAttendee(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     meeting_id: int = Field(index=True, foreign_key="meetingrequest.id")
     attendee_name: str = Field(index=True)
+
+
+class PropertyIncident(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    title: str = Field(index=True)
+    incident_date: date = Field(index=True)
+    location: str = Field(index=True)
+    category: str = ""
+    priority: str = "Medium"
+    description: str
+    reported_by: str = ""
+    assigned_to: str = ""
+    status: str = "Open"
+    resolution_notes: str = ""
+    created_ts: datetime = Field(default_factory=datetime.utcnow)
+    updated_ts: datetime = Field(default_factory=datetime.utcnow)
+
 
 class MessengerRequest(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
