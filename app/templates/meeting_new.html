@@ -16,6 +16,10 @@
     </select>
   </label>
 
+  <label><i class="lucide-mail"></i> DGC Email Verification
+    <input type="email" name="verification_email" required placeholder="name@dgc.gov.jm">
+  </label>
+
   <label>Start Date <input type="date" name="start_date" required></label>
   <label>End Date <input type="date" name="end_date" required></label>
 
@@ -67,6 +71,16 @@
 
   <label><i class="lucide-file-text"></i> Purpose <input name="purpose" placeholder="Purpose / agenda"></label>
 
+  <fieldset>
+    <legend>Equipment Checklist</legend>
+    <label><input type="checkbox" name="equipment_checklist" value="Projector"> Projector</label>
+    <label><input type="checkbox" name="equipment_checklist" value="Laptop"> Laptop</label>
+    <label><input type="checkbox" name="equipment_checklist" value="HDMI"> HDMI</label>
+    <label><input type="checkbox" name="equipment_checklist" value="Mic"> Microphone</label>
+    <label><input type="checkbox" name="equipment_checklist" value="Speakers"> Speakers</label>
+    <label><input type="checkbox" name="equipment_checklist" value="Teleconference phone"> Teleconference phone</label>
+  </fieldset>
+
   <label><i class="lucide-users"></i> Attendees (select one or many)
     <select name="attendees" multiple size="7" required>
       {% for s in staff %}
@@ -81,7 +95,7 @@
 
   <button class="btn" type="submit"><i class="lucide-send"></i> Submit Request</button>
 </form>
-<p class="note"><i class="lucide-clock"></i> System enforces a 15-minute gap between meetings in the same room.</p>
+<p class="note"><i class="lucide-clock"></i> System enforces a 20-minute gap between meetings in the same room and shared equipment.</p>
 <p class="note"><i class="lucide-info"></i> Tip: Hold Ctrl (Windows/Linux) or Command (Mac) to select more than one staff attendee.</p>
 <script>
 (() => {

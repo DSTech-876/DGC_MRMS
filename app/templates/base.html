@@ -25,9 +25,14 @@
       <a href="/"><i class="lucide-home"></i> Home</a>
       <a href="/meetings/new"><i class="lucide-calendar-plus"></i> Meeting</a>
       <a href="/messenger/new"><i class="lucide-send"></i> Messenger</a>
+      <a href="/maintenance/new"><i class="lucide-wrench"></i> Maintenance</a>
+      <a href="/incidents/report"><i class="lucide-shield-alert"></i> Incident</a>
+      <a href="/calendar"><i class="lucide-calendar-days"></i> Calendar</a>
+      <a href="/guardhouse"><i class="lucide-shield-check"></i> Guardhouse</a>
       <a href="/my-requests"><i class="lucide-search"></i> My Requests</a>
       {% if admin %}
         <a href="/admin"><i class="lucide-layout-dashboard"></i> Dashboard</a>
+        <a href="/admin/operations"><i class="lucide-briefcase-business"></i> Operations</a>
       {% endif %}
       {% if request.session.get("role") in ["property_officer", "admin", "superadmin"] %}
         <a href="/incidents"><i class="lucide-clipboard-list"></i> Incident Log</a>

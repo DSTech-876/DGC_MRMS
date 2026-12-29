@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-calendar-days"></i> Public Calendar Dashboard</h1>
+  <p class="lead">Read-only view of approved meetings, bearer activity, and service blackout periods.</p>
+</div>
+<section class="card">
+  <div class="calendar-legend">
+    <span><i class="calendar-dot available"></i> Approved / Active</span>
+    <span><i class="calendar-dot booked"></i> Pending</span>
+    <span><i class="calendar-dot" style="background:#6b7280"></i> Blackout</span>
+  </div>
+  {% if events %}
+  <div class="table-wrap">
+    <table>
+      <tr><th>Start</th><th>End</th><th>Event</th><th>Type</th></tr>
+      {% for event in events %}
+      <tr><td>{{ event.start }}</td><td>{{ event.end }}</td><td>{{ event.title }}</td><td>{{ event.className }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><i class="lucide-calendar-x"></i><p>No public calendar events.</p></div>
+  {% endif %}
+</section>
+{% endblock %}

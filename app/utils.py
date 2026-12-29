@@ -35,15 +35,20 @@ def staff_autofill(session: Session, display_name: str):
 def overlaps(a_start: datetime, a_end: datetime, b_start: datetime, b_end: datetime) -> bool:
     return a_start < b_end and b_start < a_end
 
-def check_meeting_conflict(session: Session, start_dt: datetime, end_dt: datetime, location: str, gap_minutes: int = 15):
+def check_meeting_conflict(session: Session, start_dt: datetime, end_dt: datetime, location: str,
+                           gap_minutes: int = 20, equipment: str = ""):
     gap = timedelta(minutes=gap_minutes)
     window_start = start_dt - gap
     window_end = end_dt + gap
-    q = session.exec(select(MeetingRequest).where(MeetingRequest.location == location).where(MeetingRequest.status != "Declined"))
+    q = session.exec(select(MeetingRequest).where(MeetingRequest.status != "Declined"))
     for m in q:
         es = datetime.combine(m.start_date, m.start_time)
         ee = datetime.combine(m.end_date, m.end_time)
-        if overlaps(window_start, window_end, es, ee):
+        same_location = m.location == location
+        requested_equipment = {x.strip().casefold() for x in equipment.split(";") if x.strip()}
+        existing_equipment = {x.strip().casefold() for x in (m.equipment_checklist or "").split(";") if x.strip()}
+        same_equipment = bool(requested_equipment & existing_equipment)
+        if (same_location or same_equipment) and overlaps(window_start, window_end, es, ee):
             return m
     return None
 

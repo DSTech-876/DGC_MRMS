@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="lucide-wrench"></i> Maintenance / Fault Report</h1>
+</div>
+<form method="post" enctype="multipart/form-data" class="card grid">
+  <label>Room Code / Area
+    <select name="room_code" required>
+      <option value="">Select area</option>
+      {% for loc in locations %}<option value="{{ loc }}">{{ loc }}</option>{% endfor %}
+      {% for s in staff %}<option value="{{ s.office }}">{{ s.office }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Category
+    <select name="category" required>
+      <option>Plumbing</option><option>Electrical/Lighting</option><option>A/C & HVAC</option>
+      <option>Access Control/Doors/Keys</option><option>Ceiling/Termites/Mold</option>
+      <option>IT/Cameras/UPS</option><option>Furniture/Fixtures</option><option>Grounds/Exterior</option>
+    </select>
+  </label>
+  <label>Priority
+    <select name="priority" required><option>Low</option><option selected>Medium</option><option>High</option><option>Critical</option></select>
+  </label>
+  <label>Reported By
+    <select name="reported_by" required>
+      <option value="">Select staff member</option>
+      {% for s in staff %}<option value="{{ s.display }}">{{ s.display }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>DGC Email Verification <input type="email" name="verification_email" required></label>
+  <label class="incident-description">Description <textarea name="description" rows="4" required></textarea></label>
+  <label>Photo Attachment <input type="file" name="photo" accept="image/*"></label>
+  <label><input type="checkbox" name="pm_tag" value="1"> Preventive Maintenance / recurring scheduled check</label>
+  <button class="btn" type="submit">Submit Maintenance Report</button>
+</form>
+{% endblock %}
