@@ -146,14 +146,17 @@ sudo ufw allow 8082/tcp
 sudo ufw reload
 ```
 
-## Safe update script (pull committed/synced changes only)
+## Safe update script (pull merged GitHub changes)
 
 Use `deploy/scripts/pull_synced_only.sh` on the server to update from GitHub safely.
 
 What it enforces:
-- stops if there are any local edits, staged files, or untracked files
+- saves local edits, staged files, and untracked files in a Git stash so the working tree can be updated
+- leaves the stashed changes unapplied so the merged GitHub files are the active files
 - stops if local commits are ahead/diverged from `origin/main`
 - fast-forwards only (no merge commits)
+
+To review or restore saved changes later, use `git stash list` and `git stash apply <stash>`.
 
 Run:
 
