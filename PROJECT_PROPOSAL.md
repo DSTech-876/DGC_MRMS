@@ -6,6 +6,7 @@
 **Repository:** DSTech-876/DGC_MRMS
 **Target completion:** January 5, 2027
 **Delivery objective:** Production-ready MVP, deployed and accepted within one week
+**Estimated effort:** 56 person-hours (7 calendar days x 8 hours per day)
 
 ---
 
@@ -82,15 +83,16 @@ The system will remain scoped to the internal DGC network and will include publi
 
 ## 4. One-Week Delivery Plan
 
-| Day | Date | Deliverables |
-|---|---|---|
-| Day 1 | Wed, December 30 | Requirements freeze, FSD gap review, production-secrets plan, staff/room seed-data validation, and test case baseline |
-| Day 2 | Thu, December 31 | Complete public-form validation, change/cancellation workflow, blackout rules, and confidential incident restrictions |
-| Day 3 | Fri, January 1 | Complete meeting and bearer lifecycle, rescheduling, proof of delivery, relief bearer, and 20-minute/equipment conflict verification |
-| Day 4 | Sat, January 2 | Complete dynamic post routing, Out-of-Office/backup approval, leave behavior, 60-minute escalation, and email matrix |
-| Day 5 | Sun, January 3 | Complete maintenance/incident administration, report filters, Word/Excel/PDF/CSV exports, and audit verification |
-| Day 6 | Mon, January 4 | End-to-end user acceptance testing, security review, backup/restore test, and defect correction |
-| Day 7 | Tue, January 5 | Production deployment, SMTP and service verification, administrator/staff handover, and operational acceptance |
+| Day | Date | Effort | Deliverables |
+|---|---|---:|---|
+| Day 1 | Wed, December 30 | 8 hours | Requirements freeze, FSD gap review, production-secrets plan, staff/room seed-data validation, and test case baseline |
+| Day 2 | Thu, December 31 | 8 hours | Complete public-form validation, change/cancellation workflow, blackout rules, and confidential incident restrictions |
+| Day 3 | Fri, January 1 | 8 hours | Complete meeting and bearer lifecycle, rescheduling, proof of delivery, relief bearer, and 20-minute/equipment conflict verification |
+| Day 4 | Sat, January 2 | 8 hours | Complete dynamic post routing, Out-of-Office/backup approval, leave behavior, 60-minute escalation, and email matrix |
+| Day 5 | Sun, January 3 | 8 hours | Complete maintenance/incident administration, report filters, Word/Excel/PDF/CSV exports, and audit verification |
+| Day 6 | Mon, January 4 | 8 hours | End-to-end user acceptance testing, security review, backup/restore test, and defect correction |
+| Day 7 | Tue, January 5 | 8 hours | Production deployment, SMTP and service verification, administrator/staff handover, and operational acceptance |
+| **Total** | | **56 hours** | |
 
 This is a one-week implementation sprint. The schedule assumes DGC provides timely access to the server, the Master Staff Directory, approved approver names/contacts, SMTP credentials, and review availability.
 
